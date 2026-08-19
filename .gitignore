@@ -1,0 +1,8 @@
+# Local configuration (contains your hostname/username/key path)
+config.sh
+
+# Downloaded images and generated artifacts -- large binaries, never commit
+build/
+*.img
+*.raw
+SHA256SUMS*

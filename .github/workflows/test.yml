@@ -1,0 +1,11 @@
+name: test
+on: [push, pull_request]
+jobs:
+  bats:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install bats + shellcheck
+        run: brew install bats-core shellcheck
+      - name: Run tests
+        run: bats test/
