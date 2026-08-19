@@ -17,6 +17,22 @@ sudo bin/flash.sh disk4
 diskutil eject disk4
 ```
 
+```mermaid
+flowchart TD
+  A["bin/fetch-image.sh<br/><i>download · SHA256 · QCOW2→raw</i>"] --> B["bin/build-seed.sh<br/><i>render CIDATA from config.sh</i>"]
+  B --> C{"bin/verify-disk.sh<br/><b>does the drive actually keep writes?</b>"}
+  C -->|PASS| D["bin/flash.sh<br/><i>image · relocate GPT · add CIDATA</i>"]
+  C -->|FAIL| E["bin/capacity-test.sh<br/><i>counterfeit? bridge LBA limit?<br/>or a dying drive</i>"]
+  E --> F(["swap enclosure or bin the drive<br/><b>do not flash it</b>"])
+  D --> G(["eject → boot → ssh user@dhcp-address"])
+
+  style C stroke-width:3px
+  style F stroke-dasharray: 4 4
+```
+
+`verify-disk.sh` is a gate rather than a suggestion. A drive that fails it will
+still flash without any error and simply never boot.
+
 ## Why a cloud image, not the installer ISO
 
 On a Raspberry Pi you `dd` an image and you're done, because one image targets
@@ -37,9 +53,20 @@ into the free space on first boot instead of being fenced in behind the seed.
 
 ## What ends up on the disk
 
+```mermaid
+flowchart LR
+  subgraph disk["Target disk — low addresses to high"]
+    direction LR
+    P1["<b>Cloud image partitions</b><br/>BIOS-boot · EFI System · root"]
+    P2["<b>Free space</b><br/>root expands into this<br/>on first boot (growpart)"]
+    P3["<b>CIDATA</b><br/>64 MiB FAT32<br/>cloud-init seed"]
+    P1 --- P2 --- P3
+  end
 ```
-[ cloud image partitions ][ free space -> root grows here ][ CIDATA ]
-```
+
+`CIDATA` sits at the far end deliberately. Put it immediately after the image
+and it fences the root filesystem in, so the disk can never grow past the size
+of the original image.
 
 The seed creates your user with passwordless sudo and your SSH key, disables
 password authentication, installs `openssh-server`, sets the timezone, and
@@ -82,6 +109,23 @@ served the read from RAM. That turns a *dying drive* into a green tick.
 
 Read back through the **raw** node `/dev/rdiskN`, which bypasses the cache, and
 call `purge` between write and read. So: **buffered write, raw readback.**
+
+```mermaid
+flowchart TD
+  DD["dd write"] -->|"the only path that works"| BUF["/dev/diskN<br/><i>buffered node</i>"]
+  DD -.->|"<b>Resource busy</b><br/>even as root, nothing mounted"| RAWW["/dev/rdiskN<br/><i>raw node</i>"]
+
+  BUF --> CACHE["macOS unified buffer cache<br/><i>(RAM)</i>"]
+  CACHE --> MEDIA[("physical media")]
+
+  CACHE -.->|"② read via /dev/diskN<br/><b>served from RAM — FALSE PASS</b><br/>passes even on a dead drive"| BADR(["verdict: PASS ✗ meaningless"])
+  MEDIA -->|"③ purge, then read via /dev/rdiskN<br/><b>actually touches the platter</b>"| GOODR(["verdict: trustworthy"])
+
+  style BADR stroke-dasharray: 4 4
+```
+
+The dashed paths are the two traps: writes cannot use the raw node, and reads
+must not use the buffered one.
 
 ## 4. Failing drives don't report errors — they ACK and discard
 
